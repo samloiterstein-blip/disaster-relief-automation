@@ -43,8 +43,8 @@ cp .env.example .env           # set USER_AGENT and at least one alert channel
 node src/index.ts --once       # one pass over every source: connectivity + what it classifies
 node src/index.ts --test-alert # send a sample alert through your configured channels
 node src/index.ts --digest-preview # print today's digest and write DATA_DIR/digest-preview.html
-node src/index.ts --digest     # email the digest now (needs SMTP settings)
-node src/index.ts --smoke-test # end-to-end check of every connection; add --send --to=you@org.com to email it
+node src/index.ts --digest     # POST digest rows to Power Automate now (no-op if POWER_AUTOMATE_WEBHOOK_URL unset)
+node src/index.ts --smoke-test # end-to-end check of every connection; writes DATA_DIR/smoke-test.html
 npm start                      # run continuously
 npm test
 ```
@@ -56,30 +56,78 @@ HTTP endpoints (default port 8787):
 - `GET /health`: per-source status. Returns 503 if OpenFEMA is failing. Point uptime monitoring here.
 - `GET /events?limit=50`: recent events, with the number of sources that reported each.
 
-## Daily email digest
+## Daily digest → Power Automate Excel
 
-Alongside the real-time alerts, the service emails one end-of-day summary at `DIGEST_TIME` in `DIGEST_TZ` (default 17:00 America/New_York). Set `DIGEST_TO` and an email provider in `.env` to turn it on:
+Alongside the real-time Slack/SMS/`WEBHOOK_URLS` alerts, the service posts one end-of-day digest at `DIGEST_TIME` in `DIGEST_TZ` (default 17:00 America/New_York). Set `POWER_AUTOMATE_WEBHOOK_URL` (Paperclip or GitHub secret — never commit the URL) to enable POSTs. If the env key is absent or empty, the digest job still succeeds and skips Power Automate POSTs (no failure). There is no email digest path.
 
-- **Gmail API:** set `MAIL_PROVIDER=gmail`, `GMAIL_CLIENT_ID`, and `GMAIL_CLIENT_SECRET`, then run `npm run gmail-refresh` (or `node src/index.ts --gmail-auth` for sign-in only). The refresh script opens Google sign-in, saves the token to `.env`, updates the GitHub `GMAIL_REFRESH_TOKEN` secret, and re-runs the daily workflow. If the OAuth app's publishing status is "Testing", Google expires the token after 7 days; set it to "In production" to keep it. Each successful `npm run gmail-refresh` records `GMAIL_TOKEN_REFRESHED_AT`. On the morning of the seventh day, about 12 hours before that token expires, `.github/workflows/gmail-refresh-reminder.yml` opens a GitHub issue assigned to you with a prompt you can paste into Cursor. That notice does not go through Gmail, because the token is what is about to expire. When Gmail auth fails, digests for the next **48 hours** include a top-of-email banner with the same `npm run gmail-refresh` instructions.
-- **SMTP:** set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, and `SMTP_PASS`.
+For each alert in the digest window, the service POSTs one camelCase JSON object to the Power Automate HTTP trigger (simplest flow: **When an HTTP request is received → Add a row into a table**). An empty window posts nothing. R4R / cutoff / registrant / activation-count fields are always `null` (or `Unknown` for `r4rActivated`) so the owner can fill them in Excel.
 
-- **Subject:** the yes/no answer, such as `Disaster watch Thu, Oct 1: YES, 2 new declarations, 1 request` or `Disaster watch Thu, Oct 1: no new declarations`.
-- **1. Official disaster declarations:** Stafford Act emergency and major disaster declarations, confirmations, expansions, and other government-posted declarations (federal items listed first). Filtered by `WATCH_STATES` and `ALERT_STATUSES` the same way Slack is.
-- **2. Other evidence & news:** press coverage, disaster requests, and other early signals (damage, local emergencies, governor requests for federal aid). Includes a line on news-search volume and declaration matches.
-- **3. Source evidence / verification:** a Yes/No row for each government endpoint. "Yes" means it listed at least one item it hadn't listed before, or something it posted matched a declaration. Items already present when a source was first watched don't count. Each endpoint is marked `ok`, `unreliable` (more than 25% of checks failed), or `down` (no check succeeded), with the last error. A "No" from a down endpoint means it couldn't be checked, not that nothing was posted.
+### Power Automate → Excel payload contract
 
-Each digest covers the time since the previous one was sent, so a restart or a failed send doesn't leave a gap. A failed send retries every 15 minutes. On first start, the window begins at that moment. If that day's send time has already passed, the first digest goes out the next day.
+| Excel column | JSON key | Source |
+|---|---|---|
+| Disaster Name | `disasterName` | `AlertRow.title` |
+| State/Territory Declaring Emergency | `stateTerritoryDeclaringEmergency` | `AlertRow.state` → display name |
+| Declaration Source | `declarationSource` | `AlertRow.source_name` |
+| Counties Affected | `countiesAffected` | `null` (not in current ingest) |
+| Type of Disaster | `typeOfDisaster` | level + kind label (same language as digest) |
+| Date of Declaration | `dateOfDeclaration` | date part of `AlertRow.at` in `DIGEST_TZ` (`YYYY-MM-DD`) |
+| Date of Disaster | `dateOfDisaster` | `null` unless later enriched |
+| Applied for Federal Assistance? | `appliedForFederalAssistance` | `Yes` if status is `requested` or level is `federal`; else `Unknown` |
+| Activation Cutoff Date | `activationCutoffDate` | `null` |
+| Days to Activate Cutoff | `daysToActivateCutoff` | `null` |
+| Eligible Registrants | `eligibleRegistrants` | `null` |
+| R4R Activated? | `r4rActivated` | `Unknown` |
+| R4R Activation Start Date | `r4rActivationStartDate` | `null` |
+| R4R Activation End Date | `r4rActivationEndDate` | `null` |
+| Reason for Not Activating R4R | `reasonForNotActivatingR4r` | `null` |
+| Notes | `notes` | digest-equivalent one-liner (label + official/press) |
+| Current Disasters Activated | `currentDisastersActivated` | `null` |
+| Activations to Date | `activationsToDate` | `null` |
+| Disasters Pending Review | `disastersPendingReview` | `null` |
+| (traceability) | `sourceEventId` | `AlertRow.event_id` |
+| (traceability) | `sourceAlertAt` | `AlertRow.at` (ISO-8601) |
+| (traceability) | `sourceUrl` | `AlertRow.url` |
 
-`--digest-preview` and `--digest` cover the time since the last scheduled digest (or the last 24 hours) and don't change the schedule.
+Example row:
+
+```json
+{
+  "disasterName": "Governor DeSantis Declares State of Emergency for Tropical Storm Nolo",
+  "stateTerritoryDeclaringEmergency": "Florida",
+  "declarationSource": "Florida Governor (press releases)",
+  "countiesAffected": null,
+  "typeOfDisaster": "State emergency declaration",
+  "dateOfDeclaration": "2026-10-01",
+  "dateOfDisaster": null,
+  "appliedForFederalAssistance": "Unknown",
+  "activationCutoffDate": null,
+  "daysToActivateCutoff": null,
+  "eligibleRegistrants": null,
+  "r4rActivated": "Unknown",
+  "r4rActivationStartDate": null,
+  "r4rActivationEndDate": null,
+  "reasonForNotActivatingR4r": null,
+  "notes": "New: State emergency declaration, Florida; official source",
+  "currentDisastersActivated": null,
+  "activationsToDate": null,
+  "disastersPendingReview": null,
+  "sourceEventId": 42,
+  "sourceAlertAt": "2026-10-01T21:15:00.000Z",
+  "sourceUrl": "https://www.flgov.com/eog/news/press/2026/storm"
+}
+```
+
+`--digest-preview` still builds the human-readable yes/no summary (official declarations, other evidence, source verification) for local inspection and status-portal HTML. `--digest` posts the Excel JSON rows without changing the schedule window.
 
 ### Once a day from GitHub Actions, without the always-on service
 
-`node src/index.ts --daily` sends once per day, at or after `DIGEST_TIME` in `DIGEST_TZ`. It does nothing when called earlier, or again after that day's email has gone out, so it's safe to schedule often. When it's due, it waits up to 2 minutes for the network, polls every source once (retrying failures once after 10 seconds), and emails the digest covering everything since the previous email to `DIGEST_TO`, with `DIGEST_CC` copied. A failed send is retried twice; if it still fails, the next check tries again. `--force` sends regardless of the time; `--no-send` prints the digest instead.
+`node src/index.ts --daily` runs once per day, at or after `DIGEST_TIME` in `DIGEST_TZ`. It does nothing when called earlier, or again after that day's digest has been posted, so it's safe to schedule often. When it's due, it waits up to 2 minutes for the network, polls every source once (retrying failures once after 10 seconds), and POSTs one Power Automate row per digest alert since the previous send. A failed post is retried twice; if it still fails, the next check tries again. `--force` posts regardless of the time; `--no-send` prints the digest instead.
 
-Production cron is `.github/workflows/daily.yml`. It runs at 17:00 America/New_York on GitHub-hosted runners and does not need a local Mac. Recipients come from the dashboard database when `DATABASE_URL` is set. The watch SQLite file is restored from Actions cache so a restart does not re-baseline every source. Set repository secrets `USER_AGENT`, `STATUS_PORTAL_URL`, `STATUS_INGEST_TOKEN`, `DIGEST_TO`, plus either the `GMAIL_*` keys or `SMTP_*` keys (`MAIL_PROVIDER` defaults to `gmail`). Use **Actions → Daily digest → Run workflow** to send immediately; check **force** to ignore the already-sent guard.
+Production cron is `.github/workflows/daily.yml`. It runs at 17:00 America/New_York on GitHub-hosted runners. The watch SQLite file is restored from Actions cache so a restart does not re-baseline every source. Set repository secrets `USER_AGENT`, `STATUS_PORTAL_URL`, and `STATUS_INGEST_TOKEN`. `POWER_AUTOMATE_WEBHOOK_URL` is optional; when unset, the job still succeeds and skips Power Automate POSTs. Use **Actions → Daily digest → Run workflow** to send immediately; check **force** to ignore the already-sent guard.
 
 ```bash
-node src/index.ts --daily --force                                  # send today's email now
+node src/index.ts --daily --force                                  # post today's digest rows now
 ```
 
 Polling once a day means detection waits for the next run, and the job can open at most 5 linked documents per listing page per run. Mac launchd is a fallback only.
@@ -92,7 +140,7 @@ Polling once a day means detection waits for the next run, and the job can open 
 2. **Live connections.** It polls every source once with nothing baselined and no age limit, so every declaration a site currently lists goes through the classifier. A failed source is retried once after 10 seconds.
 3. **State by state.** For each state and territory, it reports the most recent FEMA declaration, how many of the state's own endpoints responded, and how many declarations they listed, with the latest one.
 
-State websites only list their recent items and can't be queried by date, so the state check uses whatever each site lists today. "Connected, no declarations listed" means the site works but nothing on it currently reads as a declaration. The report is printed and written to `DATA_DIR/smoke-test.html`. `--send` emails it to `--to=` (or `DIGEST_TO`) using the SMTP settings.
+State websites only list their recent items and can't be queried by date, so the state check uses whatever each site lists today. "Connected, no declarations listed" means the site works but nothing on it currently reads as a declaration. The report is printed and written to `DATA_DIR/smoke-test.html`.
 
 ## Status portal
 

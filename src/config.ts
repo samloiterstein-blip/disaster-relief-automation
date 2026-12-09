@@ -26,6 +26,9 @@ export const config = {
   slackWebhookUrl: env.SLACK_WEBHOOK_URL,
   webhookUrls: list(env.WEBHOOK_URLS),
 
+  /** Power Automate HTTP trigger that appends one Excel row per POST. Never hardcode the URL. */
+  powerAutomateWebhookUrl: env.POWER_AUTOMATE_WEBHOOK_URL?.trim() || undefined,
+
   twilio: {
     accountSid: env.TWILIO_ACCOUNT_SID,
     authToken: env.TWILIO_AUTH_TOKEN,
@@ -36,26 +39,7 @@ export const config = {
     statuses: new Set(list(env.SMS_STATUSES || "declared") as Status[]),
   },
 
-  /** "smtp" (any SMTP server) or "gmail" (Gmail API with an OAuth refresh token from `--gmail-auth`). */
-  mailProvider: (env.MAIL_PROVIDER || "smtp") as "smtp" | "gmail",
-
-  gmail: {
-    clientId: env.GMAIL_CLIENT_ID,
-    clientSecret: env.GMAIL_CLIENT_SECRET,
-    refreshToken: env.GMAIL_REFRESH_TOKEN,
-  },
-
-  smtp: {
-    host: env.SMTP_HOST,
-    port: Number(env.SMTP_PORT || 587),
-    user: env.SMTP_USER,
-    pass: env.SMTP_PASS,
-  },
-
   digest: {
-    to: list(env.DIGEST_TO),
-    cc: list(env.DIGEST_CC),
-    from: env.DIGEST_FROM || env.SMTP_USER,
     /** Local send time, 24-hour HH:MM in DIGEST_TZ. */
     time: env.DIGEST_TIME || "17:00",
     tz: env.DIGEST_TZ || "America/New_York",
