@@ -11,6 +11,7 @@ import { loadSources } from "./sources/index.ts";
 import { reportWatchRun } from "./status-portal.ts";
 import { Store } from "./store.ts";
 import type { Alert } from "./types.ts";
+import { watchVerdict, type WatchVerdict } from "./watch-status.ts";
 
 const args = new Set(process.argv.slice(2));
 const option = (name: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -69,17 +70,18 @@ if (args.has("--daily")) {
     const since = store.getMeta("digest_until") ?? new Date(Date.now() - 86400_000).toISOString();
     const digest = buildDigest(store, sources, since, until);
     const failedSources = [...scheduler.health.values()].filter((h) => h.consecutiveErrors > 0);
-    const openFemaDown = failedSources.some((h) => h.id.startsWith("openfema"));
-    const status = openFemaDown ? "failed" : failedSources.length ? "degraded" : "succeeded";
+    const verdict = watchVerdict(sources, failedSources.map((source) => source.id));
     console.log(`[daily] ${until} polled ${sources.length} sources in ${Math.round((Date.now() - started) / 1000)}s, ${failedSources.length} failed, ${alerts.length} alert(s)`);
     if (!send) {
       console.log(`Subject: ${digest.subject}\n\n${digest.text}`);
       await reportWatchRun({
         externalId: `daily:${clock.date}:preview:${startedAt}`,
-        status,
+        status: verdict.status,
         startedAt,
         finishedAt: until,
-        summary: `Daily check finished without posting to Power Automate. ${failedSources.length} source(s) failed and ${alerts.length} alert(s) were found.`,
+        summary: verdict.status === "degraded"
+          ? watchSummary(digest.subject, verdict)
+          : `Daily check finished without posting to Power Automate. ${failedSources.length} source(s) failed and ${alerts.length} alert(s) were found.`,
         logs: watchLogs(failedSources, alerts),
         html: digest.html,
       });
@@ -106,12 +108,14 @@ if (args.has("--daily")) {
     console.log(`[daily] posted ${posted} Power Automate row(s); ${digest.subject}`);
     await reportWatchRun({
       externalId: `daily:${clock.date}`,
-      status,
+      status: verdict.status,
       startedAt,
       finishedAt: until,
-      summary: digestConfigured()
-        ? `${digest.subject} Posted ${posted} Power Automate row(s). ${failedSources.length} source(s) failed.`
-        : `${digest.subject} Skipped Power Automate POSTs (POWER_AUTOMATE_WEBHOOK_URL unset). ${failedSources.length} source(s) failed.`,
+      summary: verdict.status === "degraded"
+        ? watchSummary(digest.subject, verdict)
+        : digestConfigured()
+          ? `${digest.subject} Posted ${posted} Power Automate row(s). ${failedSources.length} source(s) failed.`
+          : `${digest.subject} Skipped Power Automate POSTs (POWER_AUTOMATE_WEBHOOK_URL unset). ${failedSources.length} source(s) failed.`,
       logs: watchLogs(failedSources, alerts),
       html: digest.html,
     });
@@ -149,6 +153,11 @@ if (args.has("--digest") || args.has("--digest-preview")) {
   process.exit(0);
 }
 
+function watchSummary(subject: string, verdict: WatchVerdict): string {
+  if (verdict.status === "degraded") return `${subject} ${verdict.darkStates.join(", ")} had every site down.`;
+  return subject;
+}
+
 function watchLogs(
   failedSources: { id: string; lastError?: string }[],
   alerts: Alert[],
@@ -181,12 +190,15 @@ if (args.has("--once")) {
   }
   const failedSources = [...scheduler.health.values()].filter((h) => !h.healthy);
   const alerts = results.flat();
-  const openFemaDown = failedSources.some((h) => h.id.startsWith("openfema"));
+  const verdict = watchVerdict(sources, failedSources.map((source) => source.id));
   await reportWatchRun({
     externalId: `once:${startedAt}`,
-    status: openFemaDown ? "failed" : failedSources.length ? "degraded" : "succeeded",
+    status: verdict.status,
     startedAt,
-    summary: `One pass finished. ${failedSources.length} source(s) were unhealthy and ${alerts.length} alert(s) were found.`,
+    summary: watchSummary(
+      `One pass finished. ${failedSources.length} source(s) were unhealthy and ${alerts.length} alert(s) were found.`,
+      verdict,
+    ),
     logs: watchLogs(failedSources, alerts),
   });
   process.exit(0);
