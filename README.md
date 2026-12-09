@@ -43,7 +43,7 @@ cp .env.example .env           # set USER_AGENT and at least one alert channel
 node src/index.ts --once       # one pass over every source: connectivity + what it classifies
 node src/index.ts --test-alert # send a sample alert through your configured channels
 node src/index.ts --digest-preview # print today's digest and write DATA_DIR/digest-preview.html
-node src/index.ts --digest     # POST digest rows to Power Automate now (needs POWER_AUTOMATE_WEBHOOK_URL)
+node src/index.ts --digest     # POST digest rows to Power Automate now (no-op if POWER_AUTOMATE_WEBHOOK_URL unset)
 node src/index.ts --smoke-test # end-to-end check of every connection; writes DATA_DIR/smoke-test.html
 npm start                      # run continuously
 npm test
@@ -58,7 +58,7 @@ HTTP endpoints (default port 8787):
 
 ## Daily digest → Power Automate Excel
 
-Alongside the real-time Slack/SMS/`WEBHOOK_URLS` alerts, the service posts one end-of-day digest at `DIGEST_TIME` in `DIGEST_TZ` (default 17:00 America/New_York). Set `POWER_AUTOMATE_WEBHOOK_URL` (Paperclip or GitHub secret — never commit the URL) to turn it on. There is no email digest path.
+Alongside the real-time Slack/SMS/`WEBHOOK_URLS` alerts, the service posts one end-of-day digest at `DIGEST_TIME` in `DIGEST_TZ` (default 17:00 America/New_York). Set `POWER_AUTOMATE_WEBHOOK_URL` (Paperclip or GitHub secret — never commit the URL) to enable POSTs. If the env key is absent or empty, the digest job still succeeds and skips Power Automate POSTs (no failure). There is no email digest path.
 
 For each alert in the digest window, the service POSTs one camelCase JSON object to the Power Automate HTTP trigger (simplest flow: **When an HTTP request is received → Add a row into a table**). An empty window posts nothing. R4R / cutoff / registrant / activation-count fields are always `null` (or `Unknown` for `r4rActivated`) so the owner can fill them in Excel.
 
