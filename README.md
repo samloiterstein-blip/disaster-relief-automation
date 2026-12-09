@@ -124,7 +124,7 @@ Example row:
 
 `node src/index.ts --daily` runs once per day, at or after `DIGEST_TIME` in `DIGEST_TZ`. It does nothing when called earlier, or again after that day's digest has been posted, so it's safe to schedule often. When it's due, it waits up to 2 minutes for the network, polls every source once (retrying failures once after 10 seconds), and POSTs one Power Automate row per digest alert since the previous send. A failed post is retried twice; if it still fails, the next check tries again. `--force` posts regardless of the time; `--no-send` prints the digest instead.
 
-Production cron is `.github/workflows/daily.yml`. It runs at 17:00 America/New_York on GitHub-hosted runners. The watch SQLite file is restored from Actions cache so a restart does not re-baseline every source. Set repository secrets `USER_AGENT`, `STATUS_PORTAL_URL`, `STATUS_INGEST_TOKEN`, and `POWER_AUTOMATE_WEBHOOK_URL`. Use **Actions → Daily digest → Run workflow** to send immediately; check **force** to ignore the already-sent guard.
+Production cron is `.github/workflows/daily.yml`. It runs at 17:00 America/New_York on GitHub-hosted runners. The watch SQLite file is restored from Actions cache so a restart does not re-baseline every source. Set repository secrets `USER_AGENT`, `STATUS_PORTAL_URL`, and `STATUS_INGEST_TOKEN`. `POWER_AUTOMATE_WEBHOOK_URL` is optional; when unset, the job still succeeds and skips Power Automate POSTs. Use **Actions → Daily digest → Run workflow** to send immediately; check **force** to ignore the already-sent guard.
 
 ```bash
 node src/index.ts --daily --force                                  # post today's digest rows now
