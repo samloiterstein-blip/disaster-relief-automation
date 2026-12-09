@@ -11,20 +11,15 @@
     "start": "node src/index.ts",
     "once": "node src/index.ts --once",
     "test": "node --test test/*.test.ts",
-    "gmail-refresh": "node scripts/refresh-gmail-token.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "fast-xml-parser": "^5.2.0",
     "node-html-parser": "^9.0.4",
-    "nodemailer": "^10.0.13",
-    "pg": "^8.23.1",
     "unpdf": "^1.8.1"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
-    "@types/nodemailer": "^8.0.2",
-    "@types/pg": "^8.23.1",
     "typescript": "^5.9.0"
   }
 }
