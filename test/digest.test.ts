@@ -164,3 +164,21 @@ test("postDigestAlerts posts once per row and skips an empty window", async () =
     config.powerAutomateWebhookUrl = previousUrl;
   }
 });
+
+test("postDigestAlerts no-ops when POWER_AUTOMATE_WEBHOOK_URL is unset", async () => {
+  const originalFetch = globalThis.fetch;
+  const previousUrl = config.powerAutomateWebhookUrl;
+  let fetchCalls = 0;
+  config.powerAutomateWebhookUrl = undefined;
+  globalThis.fetch = (async () => {
+    fetchCalls += 1;
+    return new Response("{}", { status: 202 });
+  }) as typeof fetch;
+  try {
+    assert.equal(await postDigestAlerts([sampleAlert()]), 0);
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    config.powerAutomateWebhookUrl = previousUrl;
+  }
+});

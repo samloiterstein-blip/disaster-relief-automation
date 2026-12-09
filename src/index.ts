@@ -53,7 +53,6 @@ if (args.has("--daily")) {
   // For cron/launchd, which can call it often: once a day at or after DIGEST_TIME, poll every source once,
   // then POST digest rows to Power Automate covering everything since the previous send. --force skips the time check.
   const send = !args.has("--no-send");
-  if (send && !digestConfigured()) throw new Error("Set POWER_AUTOMATE_WEBHOOK_URL to post the daily digest.");
   const clock = localClock(new Date(), config.digest.tz);
   const due = clock.minutes >= parseTime(config.digest.time) && store.getMeta("daily_date") !== clock.date;
   if (send && !due && !args.has("--force")) process.exit(0);
@@ -87,14 +86,18 @@ if (args.has("--daily")) {
       process.exit(0);
     }
     let posted = 0;
-    for (let attempt = 1; ; attempt++) {
-      try {
-        posted = await sendDigest(digest);
-        break;
-      } catch (err) {
-        if (attempt === 3) throw err;
-        console.error(`[daily] Power Automate post attempt ${attempt} failed, retrying in 30s: ${err instanceof Error ? err.message : err}`);
-        await new Promise((r) => setTimeout(r, 30_000));
+    if (!digestConfigured()) {
+      console.log(`[daily] POWER_AUTOMATE_WEBHOOK_URL unset; skipping Power Automate POSTs (${digest.alertCount} alert(s) in window)`);
+    } else {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          posted = await sendDigest(digest);
+          break;
+        } catch (err) {
+          if (attempt === 3) throw err;
+          console.error(`[daily] Power Automate post attempt ${attempt} failed, retrying in 30s: ${err instanceof Error ? err.message : err}`);
+          await new Promise((r) => setTimeout(r, 30_000));
+        }
       }
     }
     store.setMeta("digest_until", until);
@@ -106,7 +109,9 @@ if (args.has("--daily")) {
       status,
       startedAt,
       finishedAt: until,
-      summary: `${digest.subject} Posted ${posted} Power Automate row(s). ${failedSources.length} source(s) failed.`,
+      summary: digestConfigured()
+        ? `${digest.subject} Posted ${posted} Power Automate row(s). ${failedSources.length} source(s) failed.`
+        : `${digest.subject} Skipped Power Automate POSTs (POWER_AUTOMATE_WEBHOOK_URL unset). ${failedSources.length} source(s) failed.`,
       logs: watchLogs(failedSources, alerts),
       html: digest.html,
     });
@@ -134,9 +139,12 @@ if (args.has("--digest") || args.has("--digest-preview")) {
     writeFileSync(file, digest.html);
     console.log(`Subject: ${digest.subject}\n\n${digest.text}\n\nHTML version: ${file}`);
   } else {
-    if (!digestConfigured()) throw new Error("Set POWER_AUTOMATE_WEBHOOK_URL to post the digest.");
-    const posted = await sendDigest(digest);
-    console.log(`Posted ${posted} Power Automate row(s); ${digest.subject}`);
+    if (!digestConfigured()) {
+      console.log(`POWER_AUTOMATE_WEBHOOK_URL unset; skipping Power Automate POSTs (${digest.alertCount} alert(s) in window)`);
+    } else {
+      const posted = await sendDigest(digest);
+      console.log(`Posted ${posted} Power Automate row(s); ${digest.subject}`);
+    }
   }
   process.exit(0);
 }

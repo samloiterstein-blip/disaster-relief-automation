@@ -86,9 +86,12 @@ export function powerAutomateConfigured(): boolean {
   return !!config.powerAutomateWebhookUrl;
 }
 
-/** POSTs one Excel-row JSON object to the Power Automate HTTP webhook. */
-export async function postPowerAutomateRow(row: PowerAutomateDigestRow, webhookUrl = config.powerAutomateWebhookUrl): Promise<void> {
-  if (!webhookUrl) throw new Error("Set POWER_AUTOMATE_WEBHOOK_URL to post digest rows to Power Automate.");
+/**
+ * POSTs one Excel-row JSON object to the Power Automate HTTP webhook.
+ * Missing URL → no-op (owner may defer wiring the secret).
+ */
+export async function postPowerAutomateRow(row: PowerAutomateDigestRow, webhookUrl = config.powerAutomateWebhookUrl): Promise<boolean> {
+  if (!webhookUrl) return false;
   for (let attempt = 1; ; attempt++) {
     let res: Response | undefined;
     try {
@@ -103,7 +106,7 @@ export async function postPowerAutomateRow(row: PowerAutomateDigestRow, webhookU
       await new Promise((r) => setTimeout(r, attempt * 1000));
       continue;
     }
-    if (res.ok) return;
+    if (res.ok) return true;
     if ((res.status < 500 && res.status !== 429) || attempt === 3) {
       throw new Error(`Power Automate webhook failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
     }
@@ -112,11 +115,12 @@ export async function postPowerAutomateRow(row: PowerAutomateDigestRow, webhookU
 }
 
 /**
- * One HTTP POST per digest alert row. Empty list → no POST.
- * Returns how many rows were posted.
+ * One HTTP POST per digest alert row. Empty window or missing POWER_AUTOMATE_WEBHOOK_URL → no POST.
+ * Returns how many rows were posted (0 when the webhook URL is unset).
  */
 export async function postDigestAlerts(alerts: AlertRow[], tz = config.digest.tz): Promise<number> {
   if (!alerts.length) return 0;
+  if (!powerAutomateConfigured()) return 0;
   for (const alert of alerts) {
     await postPowerAutomateRow(alertToPowerAutomateRow(alert, tz));
   }
