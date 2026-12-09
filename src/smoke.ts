@@ -1,7 +1,6 @@
 import { config } from "./config.ts";
 import { escapeHtml, formatTime, plural } from "./digest.ts";
 import { fetchJson } from "./http.ts";
-import type { EmailMessage } from "./mail.ts";
 import { KIND, LEVEL } from "./notify.ts";
 import { Scheduler } from "./scheduler.ts";
 import { loadSources } from "./sources/index.ts";
@@ -49,7 +48,10 @@ interface StateRow {
   verdict: Verdict;
 }
 
-export interface SmokeReport extends EmailMessage {
+export interface SmokeReport {
+  subject: string;
+  text: string;
+  html: string;
   date: string;
   replayAlerts: number;
   connectionsOk: number;
@@ -211,7 +213,7 @@ export async function runSmokeTest(opts: { date?: string; tz?: string } = {}): P
     `Slack: ${config.slackWebhookUrl ? "configured" : "not configured"}`,
     `Webhooks: ${config.webhookUrls.length || "none"}`,
     `SMS: ${config.twilio.accountSid && config.twilio.to.length ? `${config.twilio.to.length} number(s)` : "not configured"}`,
-    "Email: this message",
+    "Report: this message",
   ];
 
   const subject = `Disaster watch smoke test: ${plural(history.alerts.length, "alert")} from ${shortDay} replay, ${ok.length} of ${live.connections.length} connections working`;

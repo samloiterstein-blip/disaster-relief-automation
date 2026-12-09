@@ -1,10 +1,9 @@
 import { config } from "./config.ts";
 import { reportWatchRun } from "./status-portal.ts";
-import { mailConfigured, sendEmail } from "./mail.ts";
 import { alertWanted, KIND, LEVEL } from "./notify.ts";
+import { powerAutomateConfigured, postDigestAlerts } from "./power-automate.ts";
 import { stateName } from "./states.ts";
 import type { AlertRow, SourceActivity, Store } from "./store.ts";
-import { probeGmailAuth, withGmailRefreshNotice } from "./gmail-refresh.ts";
 import type { Source } from "./types.ts";
 
 export interface Digest {
@@ -12,6 +11,8 @@ export interface Digest {
   text: string;
   html: string;
   alertCount: number;
+  /** Filtered alerts for the digest window (same set used for Power Automate POSTs). */
+  alerts: AlertRow[];
 }
 
 type EndpointStatus = "ok" | "unreliable" | "down" | "not checked";
@@ -146,9 +147,14 @@ function wrap(words: string[], width = 76, indent = "  "): string {
   return lines.join("\n");
 }
 
+/** Alerts in the digest window after WATCH_STATES / ALERT_STATUSES filters. */
+export function digestAlerts(store: Store, since: string, until: string): AlertRow[] {
+  return store.alertsBetween(since, until).filter((a) => alertWanted(a.type, a.status, a.state));
+}
+
 /** The end-of-day summary: did anything get declared, and which endpoints posted anything at all. */
 export function buildDigest(store: Store, sources: Source[], since: string, until: string, tz = config.digest.tz): Digest {
-  const alerts = store.alertsBetween(since, until).filter((a) => alertWanted(a.type, a.status, a.state));
+  const alerts = digestAlerts(store, since, until);
   const officialAlerts = sortOfficialDeclarations(alerts.filter(isOfficialDeclaration));
   const otherAlerts = alerts.filter((a) => !isOfficialDeclaration(a));
   const activity = store.activityBetween(since, until);
@@ -245,30 +251,16 @@ ${rows
 </table>
 </body></html>`;
 
-  const digest = { subject, text, html, alertCount: alerts.length };
-  return withGmailRefreshNotice(digest, store);
-}
-
-/** Builds the digest and probes Gmail so refresh-needed banners reflect current auth. */
-export async function buildDigestAsync(store: Store, sources: Source[], since: string, until: string, tz = config.digest.tz): Promise<Digest> {
-  await probeGmailAuth(store);
-  return buildDigest(store, sources, since, until, tz);
+  return { subject, text, html, alertCount: alerts.length, alerts };
 }
 
 export function digestConfigured(): boolean {
-  return mailConfigured() && config.digest.to.length > 0;
+  return powerAutomateConfigured();
 }
 
-export async function sendDigest(d: Digest, store?: Store): Promise<void> {
-  try {
-    await sendEmail(config.digest.to, d, config.digest.cc);
-  } catch (err) {
-    if (store) {
-      const { isGmailRefreshError, markGmailRefreshNeeded } = await import("./gmail-refresh.ts");
-      if (isGmailRefreshError(err)) markGmailRefreshNeeded(store);
-    }
-    throw err;
-  }
+/** POSTs one Power Automate Excel-row JSON object per digest alert. Empty window → no POST. */
+export async function sendDigest(d: Digest): Promise<number> {
+  return postDigestAlerts(d.alerts, config.digest.tz);
 }
 
 /** Calendar date and minutes past midnight in a time zone. */
@@ -288,7 +280,7 @@ export function parseTime(hhmm: string): number {
 }
 
 /**
- * Sends the digest once a day at DIGEST_TIME. Each digest covers everything
+ * Posts digest rows to Power Automate once a day at DIGEST_TIME. Each run covers everything
  * since the previous one, so a restart or a failed send never leaves a gap.
  */
 export function startDigestSchedule(store: Store, sources: Source[]): () => void {
@@ -315,32 +307,30 @@ export function startDigestSchedule(store: Store, sources: Source[]): () => void
     const since = store.getMeta("digest_until")!;
     const until = now.toISOString();
     try {
-      const digest = await buildDigestAsync(store, sources, since, until);
-      await sendDigest(digest, store);
+      const digest = buildDigest(store, sources, since, until);
+      const posted = await sendDigest(digest);
       store.setMeta("digest_until", until);
       store.setMeta("digest_date", clock.date);
       store.pruneStats(new Date(now.getTime() - 40 * 86400_000).toISOString());
-      console.log(`[digest] sent "${digest.subject}" to ${config.digest.to.length} recipient(s)`);
+      console.log(`[digest] posted ${posted} Power Automate row(s); ${digest.subject}`);
       await reportWatchRun({
         externalId: `daily:${clock.date}`,
         status: "succeeded",
         startedAt: since,
         finishedAt: until,
-        summary: digest.subject,
+        summary: `${digest.subject} Posted ${posted} Power Automate row(s).`,
         html: digest.html,
       });
     } catch (err) {
       retryAt = now.getTime() + 15 * 60_000;
       const message = err instanceof Error ? err.message : String(err);
-      const { isGmailRefreshError, markGmailRefreshNeeded } = await import("./gmail-refresh.ts");
-      if (isGmailRefreshError(err)) markGmailRefreshNeeded(store);
-      console.error(`[digest] send failed, retrying in 15 min: ${message}`);
+      console.error(`[digest] Power Automate post failed, retrying in 15 min: ${message}`);
       await reportWatchRun({
         externalId: `daily:${clock.date}:send:${until}`,
         status: "failed",
         startedAt: since,
         finishedAt: until,
-        summary: `Daily digest was not sent. ${message}`,
+        summary: `Daily digest was not posted to Power Automate. ${message}`,
         logs: [{ level: "error", message, logged_at: until }],
       });
     } finally {
