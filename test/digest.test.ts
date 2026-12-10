@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { config } from "../src/config.ts";
 import { buildDigest, localClock } from "../src/digest.ts";
-import { alertToPowerAutomateRow, postDigestAlerts } from "../src/power-automate.ts";
+import {
+  excelDisasterName,
+  extractCountiesAffected,
+  isExcelQualifyingAlert,
+  selectExcelAlerts,
+} from "../src/excel-quality.ts";
+import { alertToPowerAutomateRow, buildExcelDigestRows, postDigestAlerts } from "../src/power-automate.ts";
 import { Scheduler } from "../src/scheduler.ts";
 import { Store, type AlertRow } from "../src/store.ts";
 import type { Detection, PollResult, Source } from "../src/types.ts";
@@ -131,6 +137,66 @@ test("alertToPowerAutomateRow maps Excel columns and leaves owner fields null", 
   assert.equal(row.sourceUrl, "https://www.flgov.com/eog/news/press/2026/storm");
 });
 
+test("Excel quality keeps state/federal official rows and drops news/local/weak names", () => {
+  assert.equal(isExcelQualifyingAlert(sampleAlert()), true);
+  assert.equal(isExcelQualifyingAlert(sampleAlert({ official: 0, source_name: "Google News / Wisevoter", title: "Wisevoter" })), false);
+  assert.equal(isExcelQualifyingAlert(sampleAlert({ level: "local", kind: "local_emergency" })), false);
+  assert.equal(isExcelQualifyingAlert(sampleAlert({ title: "County.pdf", source_name: "Colorado DHSEM" })), false);
+  assert.equal(
+    isExcelQualifyingAlert(sampleAlert({ status: "requested", title: "Governor requests major disaster declaration" })),
+    false,
+  );
+});
+
+test("excelDisasterName strips publisher and PDF fragments", () => {
+  assert.equal(excelDisasterName("County.pdf: State of Emergency for Wildfire Response"), "State of Emergency for Wildfire Response");
+  assert.equal(excelDisasterName("Flood emergency declared - Independent"), "Flood emergency declared");
+  assert.equal(
+    excelDisasterName("Major disaster declaration DR-4820-CO: Severe Storms (Colorado)"),
+    "Severe Storms",
+  );
+});
+
+test("extractCountiesAffected reads named counties and leaves blanks otherwise", () => {
+  assert.equal(
+    extractCountiesAffected("Governor declares emergency for Broward, Miami-Dade, and Palm Beach Counties"),
+    "Broward County; Miami-Dade County; Palm Beach County",
+  );
+  assert.equal(extractCountiesAffected("Lee County state of emergency after the storm"), "Lee County");
+  assert.equal(extractCountiesAffected("Governor DeSantis Declares State of Emergency for Tropical Storm Nolo"), null);
+});
+
+test("selectExcelAlerts dedupes by event_id and buildExcelDigestRows posts only qualifying rows", () => {
+  const news = sampleAlert({
+    id: 10,
+    event_id: 99,
+    official: 0,
+    source_id: "google-news",
+    source_name: "Google News / Santa Barbara Independent",
+    title: "Independent",
+  });
+  const first = sampleAlert({ id: 11, event_id: 77, at: "2026-10-01T20:00:00.000Z" });
+  const duplicate = sampleAlert({
+    id: 12,
+    event_id: 77,
+    type: "amended",
+    status: "amended",
+    at: "2026-10-01T21:00:00.000Z",
+    title: "Governor DeSantis Declares State of Emergency for Tropical Storm Nolo covering Lee County",
+  });
+  const local = sampleAlert({ id: 13, event_id: 88, level: "local", kind: "local_emergency", title: "City declares local emergency" });
+  const selected = selectExcelAlerts([news, first, duplicate, local]);
+  assert.equal(selected.length, 1);
+  assert.equal(selected[0].event_id, 77);
+  assert.equal(selected[0].type, "amended");
+
+  const rows = buildExcelDigestRows([news, first, duplicate, local], "America/New_York");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].disasterName, "Governor DeSantis Declares State of Emergency for Tropical Storm Nolo covering Lee County");
+  assert.equal(rows[0].countiesAffected, "Lee County");
+  assert.equal(rows[0].declarationSource, "Florida Governor (press releases)");
+});
+
 test("appliedForFederalAssistance is Yes for requested and federal declarations", () => {
   assert.equal(alertToPowerAutomateRow(sampleAlert({ status: "requested" })).appliedForFederalAssistance, "Yes");
   assert.equal(
@@ -153,12 +219,23 @@ test("postDigestAlerts posts once per row and skips an empty window", async () =
   try {
     assert.equal(await postDigestAlerts([]), 0);
     assert.equal(bodies.length, 0);
-    const posted = await postDigestAlerts([sampleAlert(), sampleAlert({ id: 2, event_id: 43, title: "Second" })]);
+    const posted = await postDigestAlerts([
+      sampleAlert(),
+      sampleAlert({ id: 2, event_id: 43, title: "Second official state emergency declaration" }),
+      sampleAlert({
+        id: 3,
+        event_id: 44,
+        official: 0,
+        source_name: "Google News / Wisevoter",
+        title: "Wisevoter",
+      }),
+      sampleAlert({ id: 4, event_id: 42, type: "amended", status: "amended", title: sampleAlert().title }),
+    ]);
     assert.equal(posted, 2);
     assert.equal(bodies.length, 2);
     assert.equal(urls.length, 2);
     assert.equal(urls[0], "https://example.test/power-automate");
-    assert.equal((bodies[1] as { disasterName: string }).disasterName, "Second");
+    assert.equal((bodies[1] as { disasterName: string }).disasterName, "Second official state emergency declaration");
   } finally {
     globalThis.fetch = originalFetch;
     config.powerAutomateWebhookUrl = previousUrl;

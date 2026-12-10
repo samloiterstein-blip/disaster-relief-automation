@@ -1,6 +1,7 @@
 import { parse } from "node-html-parser";
 import { assumedDeclaration, classify } from "../classify.ts";
 import { readDocument, stripChrome } from "../documents.ts";
+import { looksLikeFilename } from "../excel-quality.ts";
 import { fetchText } from "../http.ts";
 import type { Store } from "../store.ts";
 import type { Detection, Level, Source, Tier } from "../types.ts";
@@ -140,7 +141,11 @@ export function pageSource(cfg: PageSourceConfig, store: Store): Source {
           inspections++;
           try {
             const doc = await readDocument(href, { browserUserAgent: cfg.browserUserAgent });
-            if (doc.title && (!title || title.length < 25)) title = title ? `${title}: ${doc.title}` : doc.title;
+            if (doc.title) {
+              if (!title || looksLikeFilename(title) || GENERIC_TEXT.test(title) || title.length < 25) {
+                title = looksLikeFilename(title) || GENERIC_TEXT.test(title) ? doc.title : title ? `${title}: ${doc.title}` : doc.title;
+              }
+            }
             summary = doc.text.slice(0, 500);
             c = classify([title, doc.text].filter(Boolean).join(". "), hints);
           } catch (err) {

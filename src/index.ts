@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "./config.ts";
 import { buildDigest, digestConfigured, localClock, parseTime, sendDigest, startDigestSchedule } from "./digest.ts";
+import { buildExcelDigestRows } from "./power-automate.ts";
 import { networkUp } from "./http.ts";
 import { notify } from "./notify.ts";
 import { runSmokeTest } from "./smoke.ts";
@@ -72,8 +73,10 @@ if (args.has("--daily")) {
     const failedSources = [...scheduler.health.values()].filter((h) => h.consecutiveErrors > 0);
     const verdict = watchVerdict(sources, failedSources.map((source) => source.id));
     console.log(`[daily] ${until} polled ${sources.length} sources in ${Math.round((Date.now() - started) / 1000)}s, ${failedSources.length} failed, ${alerts.length} alert(s)`);
+    const excelRows = buildExcelDigestRows(digest.alerts);
     if (!send) {
       console.log(`Subject: ${digest.subject}\n\n${digest.text}`);
+      console.log(`\nExcel sample JSON (${excelRows.length} row(s)):\n${JSON.stringify(excelRows, null, 2)}`);
       await reportWatchRun({
         externalId: `daily:${clock.date}:preview:${startedAt}`,
         status: verdict.status,
@@ -89,7 +92,8 @@ if (args.has("--daily")) {
     }
     let posted = 0;
     if (!digestConfigured()) {
-      console.log(`[daily] POWER_AUTOMATE_WEBHOOK_URL unset; skipping Power Automate POSTs (${digest.alertCount} alert(s) in window)`);
+      console.log(`[daily] POWER_AUTOMATE_WEBHOOK_URL unset; skipping Power Automate POSTs (${digest.alertCount} alert(s) in window, ${excelRows.length} Excel-qualifying)`);
+      console.log(`\nExcel sample JSON (${excelRows.length} row(s)):\n${JSON.stringify(excelRows, null, 2)}`);
     } else {
       for (let attempt = 1; ; attempt++) {
         try {
@@ -138,13 +142,16 @@ if (args.has("--digest") || args.has("--digest-preview")) {
   const until = new Date().toISOString();
   const since = store.getMeta("digest_until") ?? new Date(Date.now() - 86400_000).toISOString();
   const digest = buildDigest(store, sources, since, until);
+  const excelRows = buildExcelDigestRows(digest.alerts);
   if (args.has("--digest-preview")) {
     const file = join(config.dataDir, "digest-preview.html");
     writeFileSync(file, digest.html);
     console.log(`Subject: ${digest.subject}\n\n${digest.text}\n\nHTML version: ${file}`);
+    console.log(`\nExcel sample JSON (${excelRows.length} row(s)):\n${JSON.stringify(excelRows, null, 2)}`);
   } else {
     if (!digestConfigured()) {
-      console.log(`POWER_AUTOMATE_WEBHOOK_URL unset; skipping Power Automate POSTs (${digest.alertCount} alert(s) in window)`);
+      console.log(`POWER_AUTOMATE_WEBHOOK_URL unset; skipping Power Automate POSTs (${digest.alertCount} alert(s) in window, ${excelRows.length} Excel-qualifying)`);
+      console.log(`\nExcel sample JSON (${excelRows.length} row(s)):\n${JSON.stringify(excelRows, null, 2)}`);
     } else {
       const posted = await sendDigest(digest);
       console.log(`Posted ${posted} Power Automate row(s); ${digest.subject}`);

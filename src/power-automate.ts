@@ -1,4 +1,5 @@
 import { config } from "./config.ts";
+import { excelDisasterName, extractCountiesAffected, selectExcelAlerts } from "./excel-quality.ts";
 import { KIND, LEVEL } from "./notify.ts";
 import { stateName } from "./states.ts";
 import type { AlertRow } from "./store.ts";
@@ -56,11 +57,12 @@ function appliedForFederalAssistance(r: AlertRow): "Yes" | "No" | "Unknown" {
 
 /** Maps one digest alert to the Excel-column JSON contract. */
 export function alertToPowerAutomateRow(r: AlertRow, tz = config.digest.tz): PowerAutomateDigestRow {
+  const disasterName = excelDisasterName(r.title);
   return {
-    disasterName: r.title,
+    disasterName,
     stateTerritoryDeclaringEmergency: r.state ? stateName(r.state) : null,
     declarationSource: r.source_name,
-    countiesAffected: null,
+    countiesAffected: extractCountiesAffected(r.title),
     typeOfDisaster: `${LEVEL[r.level]} ${KIND[r.kind]}`,
     dateOfDeclaration: dateInTz(r.at, tz),
     dateOfDisaster: null,
@@ -80,6 +82,11 @@ export function alertToPowerAutomateRow(r: AlertRow, tz = config.digest.tz): Pow
     sourceAlertAt: r.at,
     sourceUrl: r.url,
   };
+}
+
+/** Excel rows that pass source / name / dedupe gates (Power Automate payload only). */
+export function buildExcelDigestRows(alerts: AlertRow[], tz = config.digest.tz): PowerAutomateDigestRow[] {
+  return selectExcelAlerts(alerts).map((a) => alertToPowerAutomateRow(a, tz));
 }
 
 export function powerAutomateConfigured(): boolean {
@@ -115,14 +122,16 @@ export async function postPowerAutomateRow(row: PowerAutomateDigestRow, webhookU
 }
 
 /**
- * One HTTP POST per digest alert row. Empty window or missing POWER_AUTOMATE_WEBHOOK_URL → no POST.
+ * One HTTP POST per qualifying Excel row (state/federal official declaring bodies only).
+ * Empty window, no qualifying rows, or missing POWER_AUTOMATE_WEBHOOK_URL → no POST.
  * Returns how many rows were posted (0 when the webhook URL is unset).
  */
 export async function postDigestAlerts(alerts: AlertRow[], tz = config.digest.tz): Promise<number> {
-  if (!alerts.length) return 0;
+  const rows = buildExcelDigestRows(alerts, tz);
+  if (!rows.length) return 0;
   if (!powerAutomateConfigured()) return 0;
-  for (const alert of alerts) {
-    await postPowerAutomateRow(alertToPowerAutomateRow(alert, tz));
+  for (const row of rows) {
+    await postPowerAutomateRow(row);
   }
-  return alerts.length;
+  return rows.length;
 }

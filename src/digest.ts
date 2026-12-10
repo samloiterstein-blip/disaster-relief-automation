@@ -11,7 +11,7 @@ export interface Digest {
   text: string;
   html: string;
   alertCount: number;
-  /** Filtered alerts for the digest window (same set used for Power Automate POSTs). */
+  /** All digest-window alerts (email/text). Power Automate Excel posts use a qualifying subset. */
   alerts: AlertRow[];
 }
 
