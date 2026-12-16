@@ -1,16 +1,4 @@
 import { config } from "./config.ts";
-import { KIND, LEVEL } from "./notify.ts";
-import { stateName } from "./states.ts";
-import type { AlertRow } from "./store.ts";
-
-function dateInTz(iso: string, tz: string): string {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" })
-      .formatToParts(new Date(iso))
-      .map((p) => [p.type, p.value]),
-  );
-  return `${parts.year}-${parts.month}-${parts.day}`;
-}
 
 /** One Excel workbook row as camelCase JSON for Power Automate → Excel. */
 export interface PowerAutomateDigestRow {
@@ -36,50 +24,6 @@ export interface PowerAutomateDigestRow {
   sourceEventId: number;
   sourceAlertAt: string;
   sourceUrl: string | null;
-}
-
-function alertLabel(r: AlertRow): string {
-  const what = `${LEVEL[r.level]} ${KIND[r.kind]}`;
-  const where = stateName(r.state);
-  if (r.type === "confirmed") return `Officially confirmed: ${what}, ${where}`;
-  if (r.type === "amended" || r.status === "amended") return `Expanded: ${what}, ${where}`;
-  if (r.status === "requested") return `Requested: ${what}, ${where}`;
-  if (r.status === "renewed") return `Renewed: ${what}, ${where}`;
-  return `New: ${what}, ${where}`;
-}
-
-function appliedForFederalAssistance(r: AlertRow): "Yes" | "No" | "Unknown" {
-  if (r.status === "requested") return "Yes";
-  if (r.level === "federal") return "Yes";
-  return "Unknown";
-}
-
-/** Maps one digest alert to the Excel-column JSON contract. */
-export function alertToPowerAutomateRow(r: AlertRow, tz = config.digest.tz): PowerAutomateDigestRow {
-  return {
-    disasterName: r.title,
-    stateTerritoryDeclaringEmergency: r.state ? stateName(r.state) : null,
-    declarationSource: r.source_name,
-    countiesAffected: null,
-    typeOfDisaster: `${LEVEL[r.level]} ${KIND[r.kind]}`,
-    dateOfDeclaration: dateInTz(r.at, tz),
-    dateOfDisaster: null,
-    appliedForFederalAssistance: appliedForFederalAssistance(r),
-    activationCutoffDate: null,
-    daysToActivateCutoff: null,
-    eligibleRegistrants: null,
-    r4rActivated: "Unknown",
-    r4rActivationStartDate: null,
-    r4rActivationEndDate: null,
-    reasonForNotActivatingR4r: null,
-    notes: `${alertLabel(r)}; ${r.official ? "official source" : "press report"}`,
-    currentDisastersActivated: null,
-    activationsToDate: null,
-    disastersPendingReview: null,
-    sourceEventId: r.event_id,
-    sourceAlertAt: r.at,
-    sourceUrl: r.url,
-  };
 }
 
 export function powerAutomateConfigured(): boolean {
@@ -115,14 +59,11 @@ export async function postPowerAutomateRow(row: PowerAutomateDigestRow, webhookU
 }
 
 /**
- * One HTTP POST per digest alert row. Empty window or missing POWER_AUTOMATE_WEBHOOK_URL → no POST.
+ * One HTTP POST per declaration row. Empty list or missing POWER_AUTOMATE_WEBHOOK_URL → no POST.
  * Returns how many rows were posted (0 when the webhook URL is unset).
  */
-export async function postDigestAlerts(alerts: AlertRow[], tz = config.digest.tz): Promise<number> {
-  if (!alerts.length) return 0;
-  if (!powerAutomateConfigured()) return 0;
-  for (const alert of alerts) {
-    await postPowerAutomateRow(alertToPowerAutomateRow(alert, tz));
-  }
-  return alerts.length;
+export async function postPowerAutomateRows(rows: PowerAutomateDigestRow[]): Promise<number> {
+  if (!rows.length || !powerAutomateConfigured()) return 0;
+  for (const row of rows) await postPowerAutomateRow(row);
+  return rows.length;
 }

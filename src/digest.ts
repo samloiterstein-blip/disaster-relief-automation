@@ -1,7 +1,8 @@
 import { config } from "./config.ts";
 import { reportWatchRun } from "./status-portal.ts";
 import { alertWanted, KIND, LEVEL } from "./notify.ts";
-import { powerAutomateConfigured, postDigestAlerts } from "./power-automate.ts";
+import { postUnpostedDeclarations, shiftIsoDate } from "./declarations.ts";
+import { powerAutomateConfigured } from "./power-automate.ts";
 import { stateName } from "./states.ts";
 import type { AlertRow, SourceActivity, Store } from "./store.ts";
 import type { Source } from "./types.ts";
@@ -258,9 +259,20 @@ export function digestConfigured(): boolean {
   return powerAutomateConfigured();
 }
 
-/** POSTs one Power Automate Excel-row JSON object per digest alert. Empty window → no POST. */
-export async function sendDigest(d: Digest): Promise<number> {
-  return postDigestAlerts(d.alerts, config.digest.tz);
+/** POSTs declaration rows that are not already on the sheet. Press alerts are not posted. */
+export async function sendDigest(store: Store): Promise<number> {
+  return postUnpostedDeclarations(store);
+}
+
+/**
+ * Whether this run should post. A start before DIGEST_TIME still posts when the previous
+ * local day's send never happened, which is what GitHub's delayed schedule was doing.
+ * The stamp is the local date the send counts for, so a morning catch-up does not block 5 PM.
+ */
+export function dailyPostDue(storedDate: string | undefined, clock: { date: string; minutes: number }, targetMinutes: number): { due: boolean; stamp: string } {
+  if (clock.minutes >= targetMinutes) return { due: storedDate !== clock.date, stamp: clock.date };
+  const missed = shiftIsoDate(clock.date, -1);
+  return { due: storedDate !== missed && storedDate !== clock.date, stamp: missed };
 }
 
 /** Calendar date and minutes past midnight in a time zone. */
@@ -308,7 +320,7 @@ export function startDigestSchedule(store: Store, sources: Source[]): () => void
     const until = now.toISOString();
     try {
       const digest = buildDigest(store, sources, since, until);
-      const posted = await sendDigest(digest);
+      const posted = await sendDigest(store);
       store.setMeta("digest_until", until);
       store.setMeta("digest_date", clock.date);
       store.pruneStats(new Date(now.getTime() - 40 * 86400_000).toISOString());

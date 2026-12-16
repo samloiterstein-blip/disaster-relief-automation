@@ -1,7 +1,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { config } from "./config.ts";
-import { buildDigest, digestConfigured, localClock, parseTime, sendDigest, startDigestSchedule } from "./digest.ts";
+import { buildDigest, dailyPostDue, digestConfigured, localClock, parseTime, sendDigest, startDigestSchedule } from "./digest.ts";
+import { listUnpostedDeclarations, postUnpostedDeclarations, writeSheetPostedSeed } from "./declarations.ts";
 import { networkUp } from "./http.ts";
 import { notify } from "./notify.ts";
 import { runSmokeTest } from "./smoke.ts";
@@ -50,13 +51,33 @@ const store = new Store(join(config.dataDir, "watch.db"));
 const sources = loadSources(config.sourcesFile, store);
 const scheduler = new Scheduler(store, sources, notify);
 
+if (args.has("--backfill-sheet")) {
+  const days = Number(option("days") ?? "21");
+  if (!Number.isInteger(days) || days < 1) throw new Error("--days must be a positive integer");
+  if (args.has("--no-send")) {
+    const rows = await listUnpostedDeclarations(store, days);
+    for (const row of rows) {
+      const zips = row.row.countiesAffected ? row.row.countiesAffected.split(", ").length : 0;
+      console.log(`${row.row.dateOfDeclaration}\t${row.row.disasterName}\t${row.row.stateTerritoryDeclaringEmergency}\t${row.row.typeOfDisaster}\tdeclared ${row.row.dateOfDeclaration}\thappened ${row.row.dateOfDisaster ?? "unknown"}\t${zips} zips\t${row.row.declarationSource}`);
+    }
+    console.log(`[sheet] ${rows.length} declaration(s) in the last ${days} days; nothing posted`);
+  } else {
+    const posted = await postUnpostedDeclarations(store, days);
+    writeSheetPostedSeed(store);
+    console.log(`[sheet] backfill finished, posted ${posted}`);
+  }
+  process.exit(0);
+}
+
 if (args.has("--daily")) {
-  // For cron/launchd, which can call it often: once a day at or after DIGEST_TIME, poll every source once,
-  // then POST digest rows to Power Automate covering everything since the previous send. --force skips the time check.
+  // For cron/launchd, which can call it often: once a day around DIGEST_TIME, poll every source once,
+  // then POST new legitimate declarations to the sheet. --force skips the time check.
   const send = !args.has("--no-send");
   const clock = localClock(new Date(), config.digest.tz);
-  const due = clock.minutes >= parseTime(config.digest.time) && store.getMeta("daily_date") !== clock.date;
-  if (send && !due && !args.has("--force")) process.exit(0);
+  const decision = args.has("--force")
+    ? { due: true, stamp: clock.date }
+    : dailyPostDue(store.getMeta("daily_date"), clock, parseTime(config.digest.time));
+  if (send && !decision.due) process.exit(0);
   if (!(await networkUp())) {
     console.log(`[daily] ${new Date().toISOString()} no network; trying again at the next scheduled check`);
     process.exit(0);
@@ -93,7 +114,7 @@ if (args.has("--daily")) {
     } else {
       for (let attempt = 1; ; attempt++) {
         try {
-          posted = await sendDigest(digest);
+          posted = await sendDigest(store);
           break;
         } catch (err) {
           if (attempt === 3) throw err;
@@ -103,7 +124,7 @@ if (args.has("--daily")) {
       }
     }
     store.setMeta("digest_until", until);
-    store.setMeta("daily_date", clock.date);
+    store.setMeta("daily_date", decision.stamp);
     store.pruneStats(new Date(Date.now() - 40 * 86400_000).toISOString());
     console.log(`[daily] posted ${posted} Power Automate row(s); ${digest.subject}`);
     await reportWatchRun({
@@ -146,7 +167,7 @@ if (args.has("--digest") || args.has("--digest-preview")) {
     if (!digestConfigured()) {
       console.log(`POWER_AUTOMATE_WEBHOOK_URL unset; skipping Power Automate POSTs (${digest.alertCount} alert(s) in window)`);
     } else {
-      const posted = await sendDigest(digest);
+      const posted = await sendDigest(store);
       console.log(`Posted ${posted} Power Automate row(s); ${digest.subject}`);
     }
   }

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { config } from "../src/config.ts";
-import { buildDigest, localClock } from "../src/digest.ts";
-import { alertToPowerAutomateRow, postDigestAlerts } from "../src/power-automate.ts";
+import { buildDigest, dailyPostDue, localClock } from "../src/digest.ts";
+import { postPowerAutomateRows, type PowerAutomateDigestRow } from "../src/power-automate.ts";
 import { Scheduler } from "../src/scheduler.ts";
-import { Store, type AlertRow } from "../src/store.ts";
+import { Store } from "../src/store.ts";
 import type { Detection, PollResult, Source } from "../src/types.ts";
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -86,60 +86,44 @@ test("localClock reports the date and time in the digest's time zone", () => {
   assert.deepEqual(localClock(new Date("2026-10-02T02:30:00Z"), "America/Los_Angeles"), { date: "2026-10-01", minutes: 19 * 60 + 30 });
 });
 
-function sampleAlert(overrides: Partial<AlertRow> = {}): AlertRow {
+function sampleRow(overrides: Partial<PowerAutomateDigestRow> = {}): PowerAutomateDigestRow {
   return {
-    id: 1,
-    at: "2026-10-01T21:15:00.000Z",
-    type: "new",
-    status: "declared",
-    level: "state",
-    kind: "state_emergency",
-    state: "FL",
-    official: 1,
-    event_id: 42,
-    source_id: "fl-press",
-    source_name: "Florida Governor (press releases)",
-    title: "Governor DeSantis Declares State of Emergency for Tropical Storm Nolo",
-    url: "https://www.flgov.com/eog/news/press/2026/storm",
+    disasterName: "Severe Storms, New Jersey",
+    stateTerritoryDeclaringEmergency: "Federal",
+    declarationSource: "https://www.fema.gov/disaster/4967",
+    countiesAffected: "08201, 08204",
+    typeOfDisaster: "Coastal storm",
+    dateOfDeclaration: "2026-12-02",
+    dateOfDisaster: "2026-09-25",
+    appliedForFederalAssistance: "Yes",
+    activationCutoffDate: null,
+    daysToActivateCutoff: null,
+    eligibleRegistrants: null,
+    r4rActivated: "Unknown",
+    r4rActivationStartDate: null,
+    r4rActivationEndDate: null,
+    reasonForNotActivatingR4r: null,
+    notes: null,
+    currentDisastersActivated: null,
+    activationsToDate: null,
+    disastersPendingReview: null,
+    sourceEventId: 4967,
+    sourceAlertAt: "2026-12-02T00:00:00.000Z",
+    sourceUrl: "https://www.fema.gov/disaster/4967",
     ...overrides,
   };
 }
 
-test("alertToPowerAutomateRow maps Excel columns and leaves owner fields null", () => {
-  const row = alertToPowerAutomateRow(sampleAlert(), "America/New_York");
-  assert.equal(row.disasterName, "Governor DeSantis Declares State of Emergency for Tropical Storm Nolo");
-  assert.equal(row.stateTerritoryDeclaringEmergency, "Florida");
-  assert.equal(row.declarationSource, "Florida Governor (press releases)");
-  assert.equal(row.countiesAffected, null);
-  assert.equal(row.typeOfDisaster, "State emergency declaration");
-  assert.equal(row.dateOfDeclaration, "2026-10-01");
-  assert.equal(row.dateOfDisaster, null);
-  assert.equal(row.appliedForFederalAssistance, "Unknown");
-  assert.equal(row.activationCutoffDate, null);
-  assert.equal(row.daysToActivateCutoff, null);
-  assert.equal(row.eligibleRegistrants, null);
-  assert.equal(row.r4rActivated, "Unknown");
-  assert.equal(row.r4rActivationStartDate, null);
-  assert.equal(row.r4rActivationEndDate, null);
-  assert.equal(row.reasonForNotActivatingR4r, null);
-  assert.match(row.notes ?? "", /New: State emergency declaration, Florida; official source/);
-  assert.equal(row.currentDisastersActivated, null);
-  assert.equal(row.activationsToDate, null);
-  assert.equal(row.disastersPendingReview, null);
-  assert.equal(row.sourceEventId, 42);
-  assert.equal(row.sourceAlertAt, "2026-10-01T21:15:00.000Z");
-  assert.equal(row.sourceUrl, "https://www.flgov.com/eog/news/press/2026/storm");
+test("dailyPostDue sends at 5 PM and catches a missed day without blocking the next 5 PM", () => {
+  const fivePm = { date: "2026-12-16", minutes: 17 * 60 };
+  assert.deepEqual(dailyPostDue(undefined, fivePm, 17 * 60), { due: true, stamp: "2026-12-16" });
+  assert.deepEqual(dailyPostDue("2026-12-16", fivePm, 17 * 60), { due: false, stamp: "2026-12-16" });
+  const fourAm = { date: "2026-12-17", minutes: 4 * 60 };
+  assert.deepEqual(dailyPostDue("2026-12-15", fourAm, 17 * 60), { due: true, stamp: "2026-12-16" });
+  assert.deepEqual(dailyPostDue("2026-12-16", fourAm, 17 * 60), { due: false, stamp: "2026-12-16" });
 });
 
-test("appliedForFederalAssistance is Yes for requested and federal declarations", () => {
-  assert.equal(alertToPowerAutomateRow(sampleAlert({ status: "requested" })).appliedForFederalAssistance, "Yes");
-  assert.equal(
-    alertToPowerAutomateRow(sampleAlert({ level: "federal", kind: "major_disaster", status: "declared" })).appliedForFederalAssistance,
-    "Yes",
-  );
-});
-
-test("postDigestAlerts posts once per row and skips an empty window", async () => {
+test("postPowerAutomateRows posts once per declaration and skips an empty window", async () => {
   const bodies: unknown[] = [];
   const urls: string[] = [];
   const originalFetch = globalThis.fetch;
@@ -151,9 +135,9 @@ test("postDigestAlerts posts once per row and skips an empty window", async () =
     return new Response("{}", { status: 202 });
   }) as typeof fetch;
   try {
-    assert.equal(await postDigestAlerts([]), 0);
+    assert.equal(await postPowerAutomateRows([]), 0);
     assert.equal(bodies.length, 0);
-    const posted = await postDigestAlerts([sampleAlert(), sampleAlert({ id: 2, event_id: 43, title: "Second" })]);
+    const posted = await postPowerAutomateRows([sampleRow(), sampleRow({ disasterName: "Second", sourceEventId: 2 })]);
     assert.equal(posted, 2);
     assert.equal(bodies.length, 2);
     assert.equal(urls.length, 2);
@@ -165,7 +149,7 @@ test("postDigestAlerts posts once per row and skips an empty window", async () =
   }
 });
 
-test("postDigestAlerts no-ops when POWER_AUTOMATE_WEBHOOK_URL is unset", async () => {
+test("postPowerAutomateRows no-ops when POWER_AUTOMATE_WEBHOOK_URL is unset", async () => {
   const originalFetch = globalThis.fetch;
   const previousUrl = config.powerAutomateWebhookUrl;
   let fetchCalls = 0;
@@ -175,7 +159,7 @@ test("postDigestAlerts no-ops when POWER_AUTOMATE_WEBHOOK_URL is unset", async (
     return new Response("{}", { status: 202 });
   }) as typeof fetch;
   try {
-    assert.equal(await postDigestAlerts([sampleAlert()]), 0);
+    assert.equal(await postPowerAutomateRows([sampleRow()]), 0);
     assert.equal(fetchCalls, 0);
   } finally {
     globalThis.fetch = originalFetch;

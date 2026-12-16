@@ -2,10 +2,12 @@ name: Daily digest
 
 on:
   schedule:
-    # 17:00 America/New_York in both EDT (21:00 UTC) and EST (22:00 UTC).
-    # --daily no-ops if it is early or today's digest already went out.
-    - cron: "5 21 * * *"
-    - cron: "5 22 * * *"
+    # 5:00 PM America/New_York. 21:00 UTC is 5 PM during EDT; 22:00 UTC is 5 PM during EST.
+    # The :30 starts are retries when GitHub drops the first one. The job posts at most once per local day.
+    - cron: "0 21 * * *"
+    - cron: "30 21 * * *"
+    - cron: "0 22 * * *"
+    - cron: "30 22 * * *"
   workflow_dispatch:
     inputs:
       force:

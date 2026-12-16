@@ -66,13 +66,13 @@ For each alert in the digest window, the service POSTs one camelCase JSON object
 
 | Excel column | JSON key | Source |
 |---|---|---|
-| Disaster Name | `disasterName` | `AlertRow.title` |
-| State/Territory Declaring Emergency | `stateTerritoryDeclaringEmergency` | `AlertRow.state` → display name |
-| Declaration Source | `declarationSource` | `AlertRow.source_name` |
-| Counties Affected | `countiesAffected` | `null` (not in current ingest) |
-| Type of Disaster | `typeOfDisaster` | level + kind label (same language as digest) |
-| Date of Declaration | `dateOfDeclaration` | date part of `AlertRow.at` in `DIGEST_TZ` (`YYYY-MM-DD`) |
-| Date of Disaster | `dateOfDisaster` | `null` unless later enriched |
+| Disaster Name | `disasterName` | FEMA declaration title plus the affected state, or the state proclamation title |
+| State/Territory Declaring Emergency | `stateTerritoryDeclaringEmergency` | `Federal` for a FEMA or SBA declaration; the state name when that state declared |
+| Declaration Source | `declarationSource` | The declaration itself: `https://www.fema.gov/disaster/{number}`, the Federal Register notice, or the state proclamation URL |
+| Counties Affected | `countiesAffected` | Comma-separated ZIP codes of the designated counties (Census ZCTA crosswalk). Null when the declaration names no county |
+| Type of Disaster | `typeOfDisaster` | Hazard, such as Hurricane, Tornado, Flood, Wildfire, or Power outage |
+| Date of Declaration | `dateOfDeclaration` | FEMA `declarationDate` (`YYYY-MM-DD`), not the time we noticed it |
+| Date of Disaster | `dateOfDisaster` | FEMA `incidentBeginDate` (`YYYY-MM-DD`) |
 | Applied for Federal Assistance? | `appliedForFederalAssistance` | `Yes` if status is `requested` or level is `federal`; else `Unknown` |
 | Activation Cutoff Date | `activationCutoffDate` | `null` |
 | Days to Activate Cutoff | `daysToActivateCutoff` | `null` |
@@ -93,14 +93,14 @@ Example row:
 
 ```json
 {
-  "disasterName": "Governor DeSantis Declares State of Emergency for Tropical Storm Nolo",
-  "stateTerritoryDeclaringEmergency": "Florida",
-  "declarationSource": "Florida Governor (press releases)",
-  "countiesAffected": null,
-  "typeOfDisaster": "State emergency declaration",
-  "dateOfDeclaration": "2026-10-01",
-  "dateOfDisaster": null,
-  "appliedForFederalAssistance": "Unknown",
+  "disasterName": "Severe Storms, New Jersey",
+  "stateTerritoryDeclaringEmergency": "Federal",
+  "declarationSource": "https://www.fema.gov/disaster/4967",
+  "countiesAffected": "08201, 08203, 08204",
+  "typeOfDisaster": "Coastal storm",
+  "dateOfDeclaration": "2026-12-02",
+  "dateOfDisaster": "2026-09-25",
+  "appliedForFederalAssistance": "Yes",
   "activationCutoffDate": null,
   "daysToActivateCutoff": null,
   "eligibleRegistrants": null,
@@ -108,13 +108,13 @@ Example row:
   "r4rActivationStartDate": null,
   "r4rActivationEndDate": null,
   "reasonForNotActivatingR4r": null,
-  "notes": "New: State emergency declaration, Florida; official source",
+  "notes": null,
   "currentDisastersActivated": null,
   "activationsToDate": null,
   "disastersPendingReview": null,
-  "sourceEventId": 42,
-  "sourceAlertAt": "2026-10-01T21:15:00.000Z",
-  "sourceUrl": "https://www.flgov.com/eog/news/press/2026/storm"
+  "sourceEventId": 4967,
+  "sourceAlertAt": "2026-12-02T00:00:00.000Z",
+  "sourceUrl": "https://www.fema.gov/disaster/4967"
 }
 ```
 
@@ -122,7 +122,7 @@ Example row:
 
 ### Once a day from GitHub Actions, without the always-on service
 
-`node src/index.ts --daily` runs once per day, at or after `DIGEST_TIME` in `DIGEST_TZ`. It does nothing when called earlier, or again after that day's digest has been posted, so it's safe to schedule often. When it's due, it waits up to 2 minutes for the network, polls every source once (retrying failures once after 10 seconds), and POSTs one Power Automate row per digest alert since the previous send. A failed post is retried twice; if it still fails, the next check tries again. `--force` posts regardless of the time; `--no-send` prints the digest instead.
+`node src/index.ts --daily` runs once per day, at or after `DIGEST_TIME` in `DIGEST_TZ`. It does nothing when called earlier on a day whose send already happened. A start before 5 PM still sends when the previous day's send never ran, and that catch-up is stamped as the missed day so the 5 PM run is not skipped. When it's due, it waits up to 2 minutes for the network, polls every source once, and POSTs one sheet row per new FEMA, SBA-only, or official state declaration from the last 21 days. Press reports and requests are not posted. A failed post is retried twice. `--force` posts regardless of the time. `node src/index.ts --backfill-sheet --days=21` posts that window immediately; `--no-send` prints the rows instead.
 
 Production cron is `.github/workflows/daily.yml`. It runs at 17:00 America/New_York on GitHub-hosted runners. The watch SQLite file is restored from Actions cache so a restart does not re-baseline every source. Set repository secrets `USER_AGENT`, `STATUS_PORTAL_URL`, and `STATUS_INGEST_TOKEN`. `POWER_AUTOMATE_WEBHOOK_URL` is optional; when unset, the job still succeeds and skips Power Automate POSTs. Use **Actions → Daily digest → Run workflow** to send immediately; check **force** to ignore the already-sent guard.
 

@@ -145,6 +145,10 @@ export class Store {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS sheet_posted (
+        key TEXT PRIMARY KEY,
+        posted_at TEXT NOT NULL
+      );
     `);
   }
 
@@ -255,6 +259,18 @@ export class Store {
 
   setMeta(key: string, value: string): void {
     this.db.prepare("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
+  hasSheetPosted(key: string): boolean {
+    return this.db.prepare("SELECT 1 FROM sheet_posted WHERE key = ?").get(key) !== undefined;
+  }
+
+  markSheetPosted(key: string, at = new Date().toISOString()): void {
+    this.db.prepare("INSERT OR IGNORE INTO sheet_posted (key, posted_at) VALUES (?, ?)").run(key, at);
+  }
+
+  sheetPostedKeys(): string[] {
+    return (this.db.prepare("SELECT key FROM sheet_posted ORDER BY key").all() as Array<{ key: string }>).map((row) => row.key);
   }
 
   hasSeen(key: string): boolean {
