@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { classify } from "./classify.ts";
 import { STATE_FIPS, zipsForCountyNames, zipsForNamedCounties, zipsForPlaces, type DesignatedPlace } from "./county-zips.ts";
 import { fetchJson } from "./http.ts";
+import { mapboxConfigured, mapboxCounties } from "./mapbox-geocode.ts";
 import { postPowerAutomateRow, powerAutomateConfigured, type PowerAutomateDigestRow } from "./power-automate.ts";
 import { STATES, stateName } from "./states.ts";
 import type { AlertRow, Store } from "./store.ts";
@@ -15,6 +16,10 @@ const SMALL = new Set("a an and as at but by for in of on or the to with".split(
 export interface SheetDeclaration {
   key: string;
   row: PowerAutomateDigestRow;
+  /** USPS code, used only to geocode places that are not counties. */
+  stateCode?: string;
+  /** Designated places with no county FIPS. Geocoded when the ZIP list is empty. */
+  unresolvedPlaces?: string[];
 }
 
 interface FemaArea {
@@ -155,11 +160,16 @@ export function femaAreasToDeclarations(rows: FemaArea[], fromDate: string): She
         name: area.designatedArea,
       }));
       const zips = zipsForPlaces(places);
+      const unresolved = zips.length
+        ? undefined
+        : [...new Set(areas.map((area) => area.designatedArea?.trim()).filter((name): name is string => !!name))];
       const declared = calendarDate(first.declarationDate);
       const happened = calendarDate(first.incidentBeginDate);
       const source = `https://www.fema.gov/disaster/${first.disasterNumber}`;
       return {
         key: `fema:${key}`,
+        stateCode: first.state,
+        unresolvedPlaces: unresolved,
         row: emptyRow({
           disasterName: disasterName(first.declarationTitle || key, first.state, areas),
           stateTerritoryDeclaringEmergency: "Federal",
@@ -329,8 +339,35 @@ export async function listUnpostedDeclarations(store: Store, days = 21): Promise
   const fromDate = shiftIsoDate(sheetToday(), -days);
   const alerts = store.alertsBetween(`${fromDate}T00:00:00.000Z`, new Date(Date.now() + 86_400_000).toISOString());
   const found = await loadSheetDeclarations(fromDate, alerts);
-  return found.filter((row) => !store.hasSheetPosted(row.key));
+  const fresh = found.filter((row) => !store.hasSheetPosted(row.key));
+  await fillZipsByGeocode(fresh, store);
+  return fresh;
 }
+
+/** When FEMA names a reservation instead of a county, Mapbox supplies the county and the ZIP list comes from that county. */
+export async function fillZipsByGeocode(rows: SheetDeclaration[], store?: Store): Promise<void> {
+  for (const row of rows) {
+    if (row.row.countiesAffected || !row.unresolvedPlaces?.length || !row.stateCode) continue;
+    const counties = new Set<string>();
+    for (const place of row.unresolvedPlaces) {
+      const cacheKey = `${row.stateCode}|${place.toLowerCase()}`;
+      let names = store?.geocodedCounties(cacheKey);
+      if (names === undefined) {
+        try {
+          names = await mapboxCounties(place, row.stateCode);
+        } catch (err) {
+          console.error(`[sheet] geocode failed for ${place}: ${err instanceof Error ? err.message : err}`);
+          continue;
+        }
+        if (mapboxConfigured()) store?.rememberGeocode(cacheKey, names);
+      }
+      for (const name of names) counties.add(name);
+    }
+    const zips = zipsForCountyNames(row.stateCode, [...counties]);
+    if (zips.length) row.row.countiesAffected = zips.join(", ");
+  }
+}
+
 
 export async function postUnpostedDeclarations(store: Store, days = 21): Promise<number> {
   const fresh = await listUnpostedDeclarations(store, days);

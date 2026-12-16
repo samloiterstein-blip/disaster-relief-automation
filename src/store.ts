@@ -149,6 +149,10 @@ export class Store {
         key TEXT PRIMARY KEY,
         posted_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS geocode_cache (
+        query TEXT PRIMARY KEY,
+        counties TEXT NOT NULL
+      );
     `);
   }
 
@@ -271,6 +275,19 @@ export class Store {
 
   sheetPostedKeys(): string[] {
     return (this.db.prepare("SELECT key FROM sheet_posted ORDER BY key").all() as Array<{ key: string }>).map((row) => row.key);
+  }
+
+  forgetSheetPosted(key: string): void {
+    this.db.prepare("DELETE FROM sheet_posted WHERE key = ?").run(key);
+  }
+
+  geocodedCounties(query: string): string[] | undefined {
+    const row = this.db.prepare("SELECT counties FROM geocode_cache WHERE query = ?").get(query) as { counties: string } | undefined;
+    return row ? (JSON.parse(row.counties) as string[]) : undefined;
+  }
+
+  rememberGeocode(query: string, counties: string[]): void {
+    this.db.prepare("INSERT INTO geocode_cache (query, counties) VALUES (?, ?) ON CONFLICT (query) DO UPDATE SET counties = excluded.counties").run(query, JSON.stringify(counties));
   }
 
   hasSeen(key: string): boolean {

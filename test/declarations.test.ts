@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { zipsForPlaces } from "../src/county-zips.ts";
 import { disasterType, femaAreasToDeclarations, sbaNoticesToDeclarations, stateAlertsToDeclarations } from "../src/declarations.ts";
+import { countiesFromFeatures, placeCore } from "../src/mapbox-geocode.ts";
 import type { AlertRow } from "../src/store.ts";
 
 const nj = {
@@ -120,4 +121,15 @@ test("press and requests are not sheet rows", () => {
   assert.equal(rows[0].row.declarationSource, "https://www.flgov.com/order/1");
   assert.equal(rows[0].row.typeOfDisaster, "Flood");
   assert.ok((rows[0].row.countiesAffected ?? "").length > 0);
+});
+
+test("Mapbox county match stays in the named state and ignores a near spelling", () => {
+  assert.equal(placeCore("Rosebud Indian Reservation"), "rosebud");
+  const features = [
+    { properties: { name: "Rosebud", feature_type: "place", context: { region: { region_code: "SD" }, district: { name: "Todd County" } } } },
+    { properties: { name: "Rosebud", feature_type: "place", context: { region: { region_code: "TX" }, district: { name: "Falls County" } } } },
+    { properties: { name: "Yakima", feature_type: "place", context: { region: { region_code: "WA" }, district: { name: "Yakima County" } } } },
+  ];
+  assert.deepEqual(countiesFromFeatures(features, "Rosebud Indian Reservation", "SD"), ["Todd County"]);
+  assert.deepEqual(countiesFromFeatures(features, "Yakama Reservation", "WA"), []);
 });

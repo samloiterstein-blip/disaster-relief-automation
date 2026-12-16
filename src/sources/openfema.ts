@@ -156,6 +156,8 @@ export function openFemaDesignatedAreas(store: Store, opts: { intervalSeconds?: 
         const existing = store.hasSeen(refKey);
         store.markSeen(refKey, id);
         const areas = rows.map((x) => x.designatedArea).sort();
+        const areaLabel =
+          areas.length <= 12 ? areas.join("; ") : `${areas.slice(0, 8).join("; ")}; +${areas.length - 8} more`;
         return {
           key: `${id}:${ref}:${rows.map((x) => x.id).sort().join(",")}`,
           sourceId: id,
@@ -165,8 +167,8 @@ export function openFemaDesignatedAreas(store: Store, opts: { intervalSeconds?: 
           kind: t.kind,
           status: existing ? "amended" : "declared",
           title: existing
-            ? `${ref} expanded: ${areas.length} area(s) added in ${stateName(r.state)}`
-            : `${t.label} ${ref}: ${r.declarationTitle} (${stateName(r.state)})`,
+            ? `${ref} expanded: ${areaLabel} in ${stateName(r.state)}`
+            : `${t.label} ${ref}: ${r.declarationTitle} (${stateName(r.state)}); ${areaLabel}`,
           url: `https://www.fema.gov/disaster/${r.disasterNumber}`,
           state: r.state,
           ref,

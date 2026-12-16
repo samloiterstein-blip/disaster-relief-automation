@@ -29,6 +29,9 @@ export const config = {
   /** Power Automate HTTP trigger that appends one Excel row per POST. Never hardcode the URL. */
   powerAutomateWebhookUrl: env.POWER_AUTOMATE_WEBHOOK_URL?.trim() || undefined,
 
+  /** Mapbox public token used to turn a designated place into its county. Never commit the token. */
+  mapboxAccessToken: env.MAPBOX_ACCESS_TOKEN?.trim() || undefined,
+
   twilio: {
     accountSid: env.TWILIO_ACCOUNT_SID,
     authToken: env.TWILIO_AUTH_TOKEN,

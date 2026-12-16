@@ -8,6 +8,7 @@ const required = [
 
 const optional = [
   "POWER_AUTOMATE_WEBHOOK_URL",
+  "MAPBOX_ACCESS_TOKEN",
   "SLACK_WEBHOOK_URL",
   "WEBHOOK_URLS",
   "WATCH_STATES",

@@ -45,6 +45,7 @@ jobs:
           STATUS_PORTAL_URL: ${{ secrets.STATUS_PORTAL_URL }}
           STATUS_INGEST_TOKEN: ${{ secrets.STATUS_INGEST_TOKEN }}
           POWER_AUTOMATE_WEBHOOK_URL: ${{ secrets.POWER_AUTOMATE_WEBHOOK_URL }}
+          MAPBOX_ACCESS_TOKEN: ${{ secrets.MAPBOX_ACCESS_TOKEN }}
           DIGEST_TIME: ${{ secrets.DIGEST_TIME }}
           DIGEST_TZ: ${{ secrets.DIGEST_TZ }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
